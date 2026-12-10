@@ -46,7 +46,11 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         requestNotificationPermissionIfNeeded()
-        UpdateWorker.schedule(applicationContext)
+        if (com.jeissonalberto.thermaguard.data.UpdateChecker.isAutoCheckEnabled(applicationContext)) {
+            UpdateWorker.schedule(applicationContext)
+        } else {
+            UpdateWorker.cancel(applicationContext)
+        }
         ThermalMonitorWorker.schedule(applicationContext)
         val thermalViewModel = ViewModelProvider(this)[ThermalViewModel::class.java]
         lifecycle.addObserver(object : DefaultLifecycleObserver {

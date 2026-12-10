@@ -15,7 +15,7 @@ import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import com.jeissonalberto.thermaguard.data.ThermalAlertNotifier
 import com.jeissonalberto.thermaguard.data.BatteryTelemetry
-import com.jeissonalberto.thermaguard.data.ThermalDatabase
+import com.jeissonalberto.thermaguard.data.HistoryPrivacy
 import com.jeissonalberto.thermaguard.data.ThermalSnapshot
 import com.jeissonalberto.thermaguard.data.readBatteryTelemetry
 import com.jeissonalberto.thermaguard.domain.MonitoringMode
@@ -70,9 +70,7 @@ class ThermalMonitorWorker(
                 temperature = temperature,
                 systemStatus = systemStatus
             )
-            if (!decision.pauseNonEssentialWork) {
-                persistSnapshot(context, temperature, batteryTelemetry)
-            }
+            persistSnapshot(context, temperature.takeUnless { decision.pauseNonEssentialWork }, batteryTelemetry)
             Result.success()
         }.getOrElse { error ->
             Log.w("ThermaGuard", "ThermalMonitorWorker failed: ${error.message}")
@@ -86,18 +84,11 @@ class ThermalMonitorWorker(
         batteryTelemetry: BatteryTelemetry
     ) {
         val now = System.currentTimeMillis()
-        val dao = ThermalDatabase.getInstance(context).thermalDao()
-        temperature?.let {
-            dao.insert(
-                ThermalSnapshot(
-                    timestamp = now,
-                    batteryTemp = it,
-                    batteryLevel = batteryTelemetry.levelPercent,
-                    isCharging = batteryTelemetry.isCharging,
-                    batteryVoltageMv = batteryTelemetry.voltageMv,
-                    batteryCurrentMicroamps = batteryTelemetry.currentMicroamps
-                )
-            )
+        val snapshot = temperature?.let {
+            ThermalSnapshot(timestamp = now, batteryTemp = it,
+                batteryLevel = batteryTelemetry.levelPercent, isCharging = batteryTelemetry.isCharging,
+                batteryVoltageMv = batteryTelemetry.voltageMv,
+                batteryCurrentMicroamps = batteryTelemetry.currentMicroamps)
         }
         val retentionHours = normalizeHistoryRetentionHours(
             context.getSharedPreferences(
@@ -105,7 +96,7 @@ class ThermalMonitorWorker(
                 Context.MODE_PRIVATE
             ).getInt(RETENTION_HOURS_KEY, DEFAULT_RETENTION_HOURS)
         )
-        dao.deleteOlderThan(now - retentionHours * HOUR_MS)
+        HistoryPrivacy.maintain(context, now - retentionHours * HOUR_MS, snapshot)
     }
 
     companion object {
