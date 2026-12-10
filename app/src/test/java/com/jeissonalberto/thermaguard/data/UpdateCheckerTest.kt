@@ -31,4 +31,11 @@ class UpdateCheckerTest {
         assertFalse(UpdateChecker.isUpdateCheckDue(now, now - sixHours + 1L))
         assertTrue(UpdateChecker.isUpdateCheckDue(now, now - sixHours))
     }
+    @Test
+    fun onlyAcceptsRepositoryHttpsReleaseUrls() {
+        assertTrue(UpdateChecker.isTrustedReleaseUrl("https://github.com/JeissonAlberto/ThermaGuard/releases/tag/v4.5.2"))
+        assertFalse(UpdateChecker.isTrustedReleaseUrl("http://github.com/JeissonAlberto/ThermaGuard/releases/tag/v4.5.2"))
+        assertFalse(UpdateChecker.isTrustedReleaseUrl("https://github.com.evil.example/JeissonAlberto/ThermaGuard/releases/tag/v4.5.2"))
+        assertFalse(UpdateChecker.isTrustedReleaseUrl("https://github.com/JeissonAlberto/ThermaGuard/releases/../issues"))
+    }
 }

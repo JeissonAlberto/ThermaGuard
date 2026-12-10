@@ -11,6 +11,9 @@ import android.os.SystemClock
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.jeissonalberto.thermaguard.data.ThermalAlertNotifier
+import com.jeissonalberto.thermaguard.data.HistoryPrivacy
+import com.jeissonalberto.thermaguard.data.UpdateChecker
+import com.jeissonalberto.thermaguard.service.UpdateWorker
 import com.jeissonalberto.thermaguard.data.ThermalDatabase
 import com.jeissonalberto.thermaguard.data.ThermalSnapshot
 import com.jeissonalberto.thermaguard.data.readBatteryTelemetry
@@ -70,6 +73,25 @@ class ThermalViewModel(application: Application) : AndroidViewModel(application)
         )
     )
     val retentionHours: StateFlow<Int> = _retentionHours
+    private val _historyEnabled = MutableStateFlow(HistoryPrivacy.isEnabled(application))
+    val historyEnabled: StateFlow<Boolean> = _historyEnabled
+    private val _autoUpdatesEnabled = MutableStateFlow(UpdateChecker.isAutoCheckEnabled(application))
+    val autoUpdatesEnabled: StateFlow<Boolean> = _autoUpdatesEnabled
+    fun setAutoUpdatesEnabled(enabled: Boolean) {
+        val context = getApplication<Application>()
+        UpdateChecker.setAutoCheck(context, enabled)
+        _autoUpdatesEnabled.value = enabled
+        if (enabled) UpdateWorker.schedule(context) else UpdateWorker.cancel(context)
+    }
+    fun setHistoryEnabled(enabled: Boolean) {
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching { HistoryPrivacy.setEnabled(getApplication<Application>(), enabled) }
+                .onSuccess { _historyStorageError.value = false }
+                .onFailure { _historyStorageError.value = true }
+            _historyEnabled.value = HistoryPrivacy.isEnabled(getApplication<Application>())
+            publishDiagnosticContract()
+        }
+    }
 
     private val costPreferences = application.getSharedPreferences(
         COST_PREFERENCES,
@@ -189,7 +211,7 @@ class ThermalViewModel(application: Application) : AndroidViewModel(application)
         thermalDao?.let { dao ->
             viewModelScope.launch(Dispatchers.IO) {
                 val cleanupResult = runCatching {
-                    dao.deleteOlderThan(System.currentTimeMillis() - historyRetentionMs())
+                    HistoryPrivacy.maintain(getApplication<Application>(), System.currentTimeMillis() - historyRetentionMs(), null)
                 }
                 if (cleanupResult.isFailure) {
                     _historyStorageError.value = true
@@ -288,7 +310,7 @@ class ThermalViewModel(application: Application) : AndroidViewModel(application)
         clearMonitoringCost()
         val dao = thermalDao ?: return
         viewModelScope.launch(Dispatchers.IO) {
-            runCatching { dao.deleteAll() }
+            runCatching { HistoryPrivacy.clear(getApplication<Application>()) }
                 .onSuccess {
                     _historyStorageError.value = false
                     publishDiagnosticContract()
@@ -352,7 +374,7 @@ class ThermalViewModel(application: Application) : AndroidViewModel(application)
         _retentionHours.value = normalized
         val dao = thermalDao ?: return
         viewModelScope.launch(Dispatchers.IO) {
-            runCatching { dao.deleteOlderThan(System.currentTimeMillis() - historyRetentionMs()) }
+            runCatching { HistoryPrivacy.maintain(getApplication<Application>(), System.currentTimeMillis() - historyRetentionMs(), null) }
                 .onSuccess {
                     _historyStorageError.value = false
                     publishDiagnosticContract()
@@ -430,44 +452,21 @@ class ThermalViewModel(application: Application) : AndroidViewModel(application)
         )
         publishDiagnosticContract()
 
-        // Keep retention maintenance independent from sensor availability. A device
-        // that stops exposing temperature must not keep stale history indefinitely.
-        // Match the background worker: alert evaluation continues, but local history
-        // writes and retention cleanup pause below the low-battery threshold.
-        if (!decision.pauseNonEssentialWork &&
-            now - lastPersistedAt >= HISTORY_SAMPLE_INTERVAL_MS
-        ) {
+        // Privacy cleanup is independent of battery-saving policy.
+        if (now - lastPersistedAt >= HISTORY_SAMPLE_INTERVAL_MS) {
             lastPersistedAt = now
-            thermalDao?.let { dao ->
-                viewModelScope.launch(Dispatchers.IO) {
-                    // Cleanup must still run if a new sample cannot be written.
-                    val insertResult = temperature?.let {
-                        runCatching {
-                            dao.insert(
-                                ThermalSnapshot(
-                                    timestamp = now,
-                                    batteryTemp = it,
-                                    batteryLevel = batteryTelemetry.levelPercent,
-                                    isCharging = batteryTelemetry.isCharging,
-                                    batteryVoltageMv = batteryTelemetry.voltageMv,
-                                    batteryCurrentMicroamps = batteryTelemetry.currentMicroamps
-                                )
-                            )
-                        }
-                    }
-                    val cleanupResult = runCatching {
-                        dao.deleteOlderThan(now - historyRetentionMs())
-                    }
-                    if (insertResult?.isFailure == true || cleanupResult.isFailure) {
-                        _historyStorageError.value = true
-                    } else if (historyStorageWriteSucceeded(insertResult?.isSuccess, cleanupResult.isSuccess)) {
-                        // A later successful write clears a transient database error.
-                        _historyStorageError.value = false
-                    }
-                    publishDiagnosticContract()
+            viewModelScope.launch(Dispatchers.IO) {
+                val snapshot = temperature?.takeUnless { decision.pauseNonEssentialWork }?.let {
+                    ThermalSnapshot(timestamp = now, batteryTemp = it,
+                        batteryLevel = batteryTelemetry.levelPercent, isCharging = batteryTelemetry.isCharging,
+                        batteryVoltageMv = batteryTelemetry.voltageMv,
+                        batteryCurrentMicroamps = batteryTelemetry.currentMicroamps)
                 }
+                _historyStorageError.value = runCatching {
+                    HistoryPrivacy.maintain(getApplication<Application>(), now - historyRetentionMs(), snapshot)
+                }.isFailure
+                publishDiagnosticContract()
             }
         }
     }
 }
-

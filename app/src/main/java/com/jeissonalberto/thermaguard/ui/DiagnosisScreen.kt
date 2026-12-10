@@ -55,6 +55,8 @@ fun DiagnosisScreen(viewModel: ThermalViewModel) {
     val historyStorageError = diagnostic.historyCount is DiagnosticValue.Unavailable &&
         (diagnostic.historyCount as DiagnosticValue.Unavailable).reason == DiagnosticUnavailableReason.LOCAL_STORAGE_UNAVAILABLE
     val retentionHours by viewModel.retentionHours.collectAsState()
+    val historyEnabled by viewModel.historyEnabled.collectAsState()
+    val autoUpdatesEnabled by viewModel.autoUpdatesEnabled.collectAsState()
     val costMeasurementEnabled by viewModel.costMeasurementEnabled.collectAsState()
     val monitoringCost by viewModel.monitoringCost.collectAsState()
     var showDeleteDialog by remember { mutableStateOf(false) }
@@ -96,7 +98,9 @@ fun DiagnosisScreen(viewModel: ThermalViewModel) {
                 KeyValueRow("Historial local", when { historyStorageError -> "No disponible: ${diagnostic.historyCount.unavailableLabel()}"; else -> "${history.size} lecturas" })
             }
         }
-        Text("Las señales se conservan únicamente en este dispositivo durante $retentionHours horas.", style = MaterialTheme.typography.bodySmall, color = TGTextMuted)
+        Text(if (historyEnabled) "Historial local: retención objetivo de $retentionHours horas; Android puede retrasar la purga." else "Historial desactivado. Las alertas siguen funcionando.", style = MaterialTheme.typography.bodySmall, color = TGTextMuted)
+        Button(onClick = { viewModel.setHistoryEnabled(!historyEnabled) }) { Text(if (historyEnabled) "Desactivar y borrar historial" else "Autorizar historial local") }
+        OutlinedButton(onClick = { viewModel.setAutoUpdatesEnabled(!autoUpdatesEnabled) }) { Text(if (autoUpdatesEnabled) "Desactivar consultas a GitHub" else "Autorizar consultas de actualización a GitHub") }
 
         TGCard {
             Column(modifier = Modifier.padding(18.dp)) {

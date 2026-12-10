@@ -39,7 +39,7 @@ object UpdateChecker {
 
     fun isAutoCheckEnabled(context: Context): Boolean {
         return context.getSharedPreferences(PREFS_KEY, Context.MODE_PRIVATE)
-            .getBoolean(KEY_AUTO_UPDATE, true)
+            .getBoolean(KEY_AUTO_UPDATE, false)
     }
 
     fun setAutoCheck(context: Context, enabled: Boolean) {
@@ -78,14 +78,16 @@ object UpdateChecker {
             val url = URL(RELEASES_URL)
             val conn = url.openConnection() as HttpURLConnection
             conn.apply {
+                instanceFollowRedirects = false
                 requestMethod = "GET"
                 setRequestProperty("Accept", "application/vnd.github+json")
                 connectTimeout = 8_000
                 readTimeout    = 8_000
             }
+            try {
             if (conn.responseCode != 200) return@withContext CheckOutcome(null, false)
 
-            val json    = JSONObject(conn.inputStream.bufferedReader().readText())
+            val json    = JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
             val tag     = json.getString("tag_name")          // e.g. "v3.9.22"
             val notes   = json.optString("body", "Nueva versión disponible")
             val assets  = json.optJSONArray("assets")
@@ -105,6 +107,7 @@ object UpdateChecker {
                 json.optString("html_url", "")
             }
 
+            if (!isTrustedReleaseUrl(apkUrl)) return@withContext CheckOutcome(null, false)
             CheckOutcome(
                 update = AppUpdate(
                     version      = tag,
@@ -114,11 +117,20 @@ object UpdateChecker {
                 ),
                 succeeded = true
             )
+            } finally { conn.disconnect() }
         } catch (e: Exception) {
             android.util.Log.w("ThermaGuard", "UpdateCheck error: ${e.message}")
             CheckOutcome(null, false)
         }
     }
+
+    internal fun isTrustedReleaseUrl(value: String): Boolean = runCatching {
+        val uri = java.net.URI(value)
+        uri.scheme == "https" && uri.host.equals("github.com", ignoreCase = true) &&
+            uri.userInfo == null && (uri.port == -1 || uri.port == 443) &&
+            uri.path.startsWith("/JeissonAlberto/ThermaGuard/releases/") &&
+            uri.normalize().path == uri.path
+    }.getOrDefault(false)
 
     private fun getCurrentVersion(context: Context): String {
         return try {
